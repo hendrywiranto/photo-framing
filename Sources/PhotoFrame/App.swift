@@ -42,6 +42,17 @@ final class Store: ObservableObject {
     @Published var isExporting = false
     @Published var progress = 0.0
     @Published var lastOutputDir: URL?
+    /// Where framed photos are saved. Remembered between launches; nil until chosen once.
+    @Published var outputDir: URL? = Store.savedOutputDir() {
+        didSet { UserDefaults.standard.set(outputDir?.path, forKey: "outputDir") }
+    }
+
+    private static func savedOutputDir() -> URL? {
+        guard let path = UserDefaults.standard.string(forKey: "outputDir") else { return nil }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
 
     func add(_ urls: [URL]) {
         var known = Set(photos.map(\.url))
@@ -206,10 +217,19 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if let dir = store.outputDir {
+                Label(dir.lastPathComponent, systemImage: "folder")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help("Saving to \(dir.path)")
+            }
+            Button(store.outputDir == nil ? "Choose Output Folder…" : "Change…") { chooseOutputDir() }
+                .disabled(store.isExporting)
             Button {
                 exportPhotos()
             } label: {
-                Text("Frame \(store.photos.count) Photo\(store.photos.count == 1 ? "" : "s")…")
+                Text("Frame \(store.photos.count) Photo\(store.photos.count == 1 ? "" : "s")\(store.outputDir == nil ? "…" : "")")
             }
             .keyboardShortcut(.defaultAction)
             .disabled(store.photos.isEmpty || store.isExporting)
@@ -227,15 +247,27 @@ struct ContentView: View {
     }
 
     private func exportPhotos() {
+        // Only ask for a folder the first time (or if the saved one was deleted/unmounted).
+        if store.outputDir == nil || !FileManager.default.fileExists(atPath: store.outputDir!.path) {
+            store.outputDir = nil
+            chooseOutputDir()
+        }
+        guard let dir = store.outputDir else { return }
+        Task { await store.export(to: dir) }
+    }
+
+    /// Opens at the current output folder (or Pictures), never the photos' folder,
+    /// so the panel doesn't have to preview a folder full of large images.
+    private func chooseOutputDir() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.prompt = "Save Here"
         panel.message = "Choose where to save the framed photos"
-        panel.directoryURL = store.photos.first?.url.deletingLastPathComponent()
-        guard panel.runModal() == .OK, let dir = panel.url else { return }
-        Task { await store.export(to: dir) }
+        panel.directoryURL = store.outputDir
+            ?? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+        if panel.runModal() == .OK, let dir = panel.url { store.outputDir = dir }
     }
 }
 

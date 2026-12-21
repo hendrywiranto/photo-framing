@@ -1,6 +1,6 @@
 # Photo Frame
 
-A small macOS app that adds a white square frame around photos. Pick many photos (or drop files/folders on the window), press **Frame**, choose an output folder. Each photo is saved as `<name>_framed.<ext>`; originals are never touched.
+A small macOS app that adds a white square frame around photos. Pick many photos (or drop files/folders on the window), press **Frame**. The output folder is asked for once and remembered; use **Change…** to pick another. Each photo is saved as `<name>_framed.<ext>`; originals are never touched.
 
 ## How it keeps quality
 
