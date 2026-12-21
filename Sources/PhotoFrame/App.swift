@@ -45,14 +45,19 @@ final class Store: ObservableObject {
 
     func add(_ urls: [URL]) {
         var known = Set(photos.map(\.url))
+        var added: [(Photo.ID, URL)] = []
         for url in expand(urls) where !known.contains(url) {
             known.insert(url)
             let photo = Photo(url: url)
             photos.append(photo)
-            let id = photo.id
-            Task.detached(priority: .utility) {
-                let thumb = Framer.thumbnail(url)
-                let long = Framer.pixelSize(url).map { max($0.width, $0.height) }
+            added.append((photo.id, url))
+        }
+        // Load thumbnails one at a time at low priority, so adding many photos doesn't hog the machine.
+        Task.detached(priority: .utility) {
+            for (id, url) in added {
+                let (thumb, long) = autoreleasepool {
+                    (Framer.thumbnail(url), Framer.pixelSize(url).map { max($0.width, $0.height) })
+                }
                 await MainActor.run { self.update(id) { $0.thumbnail = thumb; $0.longEdge = long } }
             }
         }
@@ -72,7 +77,8 @@ final class Store: ObservableObject {
         let fmt = format
         for (i, (id, url)) in jobs.enumerated() {
             update(id) { $0.status = .working }
-            let result = await Task.detached(priority: .userInitiated) {
+            // Low priority: the system and other apps stay responsive while a batch runs.
+            let result = await Task.detached(priority: .utility) {
                 Result { try autoreleasepool { try Framer.frame(url, into: dir, format: fmt) } }
             }.value
             switch result {
