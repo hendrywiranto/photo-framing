@@ -12,7 +12,7 @@ A small macOS app that adds a white square frame around photos. Pick many photos
 
 ## Border size
 
-Fixed at 100px on the two sides along the photo's long edge (left/right for landscape, top/bottom for portrait); the other two sides get more white so the result is square. Same for every photo and output format. Change `Framer.borderPixels` in `Sources/PhotoFrame/Framer.swift`.
+Fixed at 120px on the two sides along the photo's long edge (left/right for landscape, top/bottom for portrait); the other two sides get more white so the result is square. Same for every photo and output format. Change `Framer.borderPixels` in `Sources/PhotoFrame/Framer.swift`.
 
 ## Development
 

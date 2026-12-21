@@ -27,7 +27,7 @@ enum FrameError: LocalizedError {
 enum Framer {
     /// White border, in pixels, on the two sides along the photo's long edge (left/right for
     /// landscape, top/bottom for portrait). The other two sides get more white so the result is square.
-    static let borderPixels = 100
+    static let borderPixels = 120
 
     /// Pixel size of the image file as stored (before EXIF rotation; fine for long-edge math).
     static func pixelSize(_ url: URL) -> (width: Int, height: Int)? {
