@@ -27,8 +27,7 @@ enum FrameError: LocalizedError {
 enum Framer {
     /// White border, in pixels, on the two sides along the photo's long edge (left/right for
     /// landscape, top/bottom for portrait). The other two sides get more white so the result is square.
-    /// 96 = ~2% of a 4416px photo, and a multiple of 16 so it's the same for every output format.
-    static let borderPixels = 96
+    static let borderPixels = 100
 
     /// Pixel size of the image file as stored (before EXIF rotation; fine for long-edge math).
     static func pixelSize(_ url: URL) -> (width: Int, height: Int)? {
@@ -71,11 +70,8 @@ enum Framer {
         let keepType = format == .original && writable.contains(srcType)
         let outType = keepType ? srcType : UTType.png.identifier
         let ext = keepType ? input.pathExtension : "png"
-        let lossy = !(UTType(outType).map { [.png, .tiff, .bmp].contains($0) } ?? false)
 
-        // For lossy formats, place the photo on the 16px block grid so its compression blocks
-        // stay intact and never mix with the white border (less re-encode loss, no edge ringing).
-        let framed = try draw(image, orientation: orientation, blockAlign: lossy ? 16 : 1)
+        let framed = try draw(image, orientation: orientation)
         let outURL = uniqueURL(in: dir, base: input.deletingPathExtension().lastPathComponent + "_framed", ext: ext)
 
         // Keep metadata (EXIF, GPS, color profile...), but pixels are now upright and square.
@@ -102,18 +98,15 @@ enum Framer {
     }
 
     /// Draws `image` upright and centered on a white square canvas. No scaling: 1 source pixel = 1 output pixel.
-    /// `blockAlign` > 1 snaps the photo's left/top offset to that grid (may shift it off-centre by < blockAlign px).
     static func draw(_ image: CGImage, orientation: CGImagePropertyOrientation,
-                     border: Int = borderPixels, blockAlign: Int = 1) throws -> CGImage {
+                     border: Int = borderPixels) throws -> CGImage {
         let rotated = [.left, .leftMirrored, .right, .rightMirrored].contains(orientation)
         let w = rotated ? image.height : image.width   // displayed (upright) size
         let h = rotated ? image.width : image.height
         let long = max(w, h)
-        let a = max(1, blockAlign)
-        let pad = (max(0, border) + a - 1) / a * a
-        let side = long + 2 * pad
-        let left = (side - w) / 2 / a * a
-        let top = (side - h) / 2 / a * a
+        let side = long + 2 * max(0, border)
+        let left = (side - w) / 2
+        let top = (side - h) / 2
 
         guard let ctx = makeContext(like: image, side: side) else { throw FrameError.cannotDraw }
         ctx.interpolationQuality = .none

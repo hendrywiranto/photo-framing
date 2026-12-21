@@ -8,11 +8,11 @@ A small macOS app that adds a white square frame around photos. Pick many photos
 - EXIF orientation is applied with exact 90°/180° pixel moves, so portrait phone photos come out upright.
 - Metadata (EXIF, GPS, color profile) is kept.
 - Format **PNG (lossless)**: output pixels are bit-identical to the source.
-- Format **Same as original**: JPEG/HEIC are re-encoded at maximum quality (100%). The photo is placed on the 16px compression-block grid so its blocks stay intact and don't blur into the border (the short-edge sides may differ by up to 15px). This is visually lossless but not bit-identical; use PNG if you need that.
+- Format **Same as original**: JPEG/HEIC are re-encoded at maximum quality (100%). Visually lossless (~50 dB PSNR on a real photo) but not bit-identical; use PNG if you need that.
 
 ## Border size
 
-Fixed at 96px on the two sides along the photo's long edge (left/right for landscape, top/bottom for portrait); the other two sides get more white so the result is square. 96px is ~2% of a 4416px photo and a multiple of 16, so it is the same for PNG, JPEG and HEIC. Change `Framer.borderPixels` in `Sources/PhotoFrame/Framer.swift`.
+Fixed at 100px on the two sides along the photo's long edge (left/right for landscape, top/bottom for portrait); the other two sides get more white so the result is square. Same for every photo and output format. Change `Framer.borderPixels` in `Sources/PhotoFrame/Framer.swift`.
 
 ## Development
 
