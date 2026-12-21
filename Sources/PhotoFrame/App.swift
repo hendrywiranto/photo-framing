@@ -31,6 +31,7 @@ struct Photo: Identifiable {
     let id = UUID()
     let url: URL
     var thumbnail: CGImage?
+    var longEdge: Int?
     var status: Status = .pending
 }
 
@@ -38,12 +39,6 @@ struct Photo: Identifiable {
 final class Store: ObservableObject {
     @Published var photos: [Photo] = []
     @Published var format: OutputFormat = .original
-    /// Border on each side, in percent of the photo's long edge. Remembered between launches.
-    @Published var paddingPercent: Double =
-        UserDefaults.standard.object(forKey: "paddingPercent") as? Double ?? Framer.defaultPaddingRatio * 100 {
-        didSet { UserDefaults.standard.set(paddingPercent, forKey: "paddingPercent") }
-    }
-    var paddingRatio: CGFloat { paddingPercent / 100 }
     @Published var isExporting = false
     @Published var progress = 0.0
     @Published var lastOutputDir: URL?
@@ -57,7 +52,8 @@ final class Store: ObservableObject {
             let id = photo.id
             Task.detached(priority: .utility) {
                 let thumb = Framer.thumbnail(url)
-                await MainActor.run { self.update(id) { $0.thumbnail = thumb } }
+                let long = Framer.pixelSize(url).map { max($0.width, $0.height) }
+                await MainActor.run { self.update(id) { $0.thumbnail = thumb; $0.longEdge = long } }
             }
         }
     }
@@ -74,11 +70,10 @@ final class Store: ObservableObject {
         progress = 0
         let jobs = photos.map { ($0.id, $0.url) }
         let fmt = format
-        let ratio = paddingRatio
         for (i, (id, url)) in jobs.enumerated() {
             update(id) { $0.status = .working }
             let result = await Task.detached(priority: .userInitiated) {
-                Result { try autoreleasepool { try Framer.frame(url, into: dir, format: fmt, paddingRatio: ratio) } }
+                Result { try autoreleasepool { try Framer.frame(url, into: dir, format: fmt) } }
             }.value
             switch result {
             case .success: update(id) { $0.status = .done }
@@ -129,7 +124,7 @@ struct ContentView: View {
                     ScrollView {
                         LazyVGrid(columns: columns, spacing: 16) {
                             ForEach(store.photos) { photo in
-                                PhotoCell(photo: photo, paddingRatio: store.paddingRatio)
+                                PhotoCell(photo: photo)
                                     .contextMenu {
                                         Button("Show in Finder") {
                                             NSWorkspace.shared.activateFileViewerSelecting([photo.url])
@@ -169,19 +164,7 @@ struct ContentView: View {
             Button("Clear") { store.clear() }
                 .disabled(store.photos.isEmpty)
             Spacer()
-            Text("Square").foregroundStyle(.secondary)
-            HStack(spacing: 4) {
-                Text("Border")
-                TextField("Border", value: $store.paddingPercent,
-                          format: .number.precision(.fractionLength(0...2)))
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 44)
-                Text("%")
-                Stepper("Border", value: $store.paddingPercent, in: 0...25, step: 0.5)
-                    .labelsHidden()
-            }
-            .help("White border on each side, as % of the photo's long edge")
+            Text("Square · \(Framer.borderPixels)px border").foregroundStyle(.secondary)
             Picker("Format", selection: $store.format) {
                 ForEach(OutputFormat.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -252,7 +235,6 @@ struct ContentView: View {
 
 struct PhotoCell: View {
     let photo: Photo
-    let paddingRatio: CGFloat
     private let size: CGFloat = 160
 
     var body: some View {
@@ -261,12 +243,13 @@ struct PhotoCell: View {
                 Rectangle().fill(.white)
                 if let thumb = photo.thumbnail {
                     // Same proportions as the real output.
-                    let r = max(0, paddingRatio)
+                    let long = CGFloat(photo.longEdge ?? 4000)
+                    let border = CGFloat(Framer.borderPixels)
                     Image(decorative: thumb, scale: 1)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
-                        .padding(size * r / (1 + 2 * r))
+                        .padding(size * border / (long + 2 * border))
                 } else {
                     ProgressView().controlSize(.small)
                 }

@@ -25,9 +25,20 @@ enum FrameError: LocalizedError {
 /// Adds a white square frame around a photo without resampling it:
 /// the original pixels are copied 1:1 onto a larger white canvas.
 enum Framer {
-    /// Default white border on each side, as a fraction of the photo's long edge.
-    /// The short edge gets extra white so the result is square.
-    static let defaultPaddingRatio: CGFloat = 0.02
+    /// White border, in pixels, on the two sides along the photo's long edge (left/right for
+    /// landscape, top/bottom for portrait). The other two sides get more white so the result is square.
+    /// 96 = ~2% of a 4416px photo, and a multiple of 16 so it's the same for every output format.
+    static let borderPixels = 96
+
+    /// Pixel size of the image file as stored (before EXIF rotation; fine for long-edge math).
+    static func pixelSize(_ url: URL) -> (width: Int, height: Int)? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        return (w, h)
+    }
 
     static func isImage(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
@@ -46,9 +57,8 @@ enum Framer {
 
     /// Frames `input` and writes `<name>_framed.<ext>` into `dir`. Returns the output URL.
     @discardableResult
-    static func frame(_ input: URL, into dir: URL, format: OutputFormat,
-                      paddingRatio: CGFloat = defaultPaddingRatio) throws -> URL {
-        guard let src = CGImageSourceCreateWithURL(input as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+    static func frame(_ input: URL, into dir: URL, format: OutputFormat) throws -> URL {
+        guard let src = CGImageSourceCreateWithURL(input as CFURL, nil),
               let srcType = CGImageSourceGetType(src) as String?,
               let image = CGImageSourceCreateImageAtIndex(src, 0, nil)
         else { throw FrameError.cannotRead }
@@ -65,7 +75,7 @@ enum Framer {
 
         // For lossy formats, place the photo on the 16px block grid so its compression blocks
         // stay intact and never mix with the white border (less re-encode loss, no edge ringing).
-        let framed = try draw(image, orientation: orientation, paddingRatio: paddingRatio, blockAlign: lossy ? 16 : 1)
+        let framed = try draw(image, orientation: orientation, blockAlign: lossy ? 16 : 1)
         let outURL = uniqueURL(in: dir, base: input.deletingPathExtension().lastPathComponent + "_framed", ext: ext)
 
         // Keep metadata (EXIF, GPS, color profile...), but pixels are now upright and square.
@@ -94,14 +104,13 @@ enum Framer {
     /// Draws `image` upright and centered on a white square canvas. No scaling: 1 source pixel = 1 output pixel.
     /// `blockAlign` > 1 snaps the photo's left/top offset to that grid (may shift it off-centre by < blockAlign px).
     static func draw(_ image: CGImage, orientation: CGImagePropertyOrientation,
-                     paddingRatio: CGFloat = defaultPaddingRatio, blockAlign: Int = 1) throws -> CGImage {
+                     border: Int = borderPixels, blockAlign: Int = 1) throws -> CGImage {
         let rotated = [.left, .leftMirrored, .right, .rightMirrored].contains(orientation)
         let w = rotated ? image.height : image.width   // displayed (upright) size
         let h = rotated ? image.width : image.height
         let long = max(w, h)
         let a = max(1, blockAlign)
-        var pad = Int((CGFloat(long) * max(0, paddingRatio)).rounded())
-        pad = (pad + a - 1) / a * a
+        let pad = (max(0, border) + a - 1) / a * a
         let side = long + 2 * pad
         let left = (side - w) / 2 / a * a
         let top = (side - h) / 2 / a * a
