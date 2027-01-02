@@ -18,8 +18,8 @@ A small macOS app that puts a white frame around your photos, many at a time, at
 
 - **Batch framing:** add as many photos as you like, in any aspect ratio. The frame is square, or 4:5 or 3:4 for Instagram.
 - **No resizing by default:** each photo keeps its full resolution.
-- **Instagram mode:** optional 1080px export, resized and lightly sharpened for Instagram.
-- **Originals stay untouched:** framed copies are saved as `<name>_framed.<ext>`.
+- **[Instagram mode](#instagram-mode):** optional 1080px export, resized and lightly sharpened for Instagram.
+- **Originals stay untouched:** framed copies are saved as new files.
 - **Runs locally:** no account, no uploads, no third-party dependencies.
 
 ## Install
@@ -81,7 +81,7 @@ defaults delete local.photoframe.app   # forget the saved output folder
 ## Use
 
 1. Drag photos or folders onto the window, or click **Add Photos…**. Folders add the images directly inside them, not in subfolders.
-2. Pick a format, or turn on **Optimize for Instagram** (both below).
+2. Pick a format, or turn on **Optimize for Instagram** (see [Instagram mode](#instagram-mode)).
 3. Click **Frame**. The first time, choose where to save. The app remembers that folder; click **Change…** to pick another.
 
 | Format | Result | Best for |
@@ -89,31 +89,75 @@ defaults delete local.photoframe.app   # forget the saved output folder
 | **Same as original (max quality)** | JPEG stays JPEG, HEIC stays HEIC, saved again at 100% quality. No visible difference, but not bit-identical. | Sharing, smaller files |
 | **PNG (lossless)** | Photo pixels are saved exactly as decoded. | Zero quality loss, larger files |
 
-In both formats, EXIF data, GPS location and the color profile are carried over to the framed copy. Keep that in mind before posting photos publicly.
+Files are saved as `<name>_framed.<ext>`. In both formats, EXIF data, GPS location and the color profile are carried over to the framed copy. Keep that in mind before posting photos publicly.
 
 **Known limitation:** HDR photos from iPhone lose their HDR gain map, so they look like standard photos.
 
 ## Instagram mode
 
-Turn on **Optimize for Instagram** to export at 1080px wide, so the photo is already at Instagram's size when you upload it. Files are saved as `<name>_ig_<ratio>.jpg`, for example `beach_ig_4x5.jpg`.
+A full-resolution photo is far larger than Instagram displays, so Instagram shrinks it after you upload, and fine detail can come out soft. Instagram mode does the shrinking on your Mac instead, with a high-quality filter and a little sharpening to bring back crispness. Instagram may still compress the file again, but it should not need to resize it.
 
-| Aspect ratio | Output |
+Use it for copies you plan to post. Keep the normal mode for printing, archiving or further editing.
+
+| | Normal mode | Instagram mode |
+|---|---|---|
+| **Size** | Full resolution | 1080px wide |
+| **Shape** | Square | 1:1, 4:5 or 3:4 |
+| **Format** | Same as original, or PNG | JPEG at 90% quality |
+| **Sharpening** | None | Light, adjustable |
+| **Color** | Original profile | Converted to sRGB |
+| **EXIF and GPS** | Kept | Removed |
+| **File name** | `beach_framed.jpg` | `beach_ig_4x5.jpg` |
+
+### How to use it
+
+1. Add your photos and turn on **Optimize for Instagram**.
+2. Pick an **Aspect ratio**. The previews change to match.
+3. Leave **Output sharpening** at 35%, or adjust it (see below).
+4. Click **Frame**, then upload the `_ig_` files to Instagram.
+
+The app remembers these settings. Your originals are not changed.
+
+### Which aspect ratio?
+
+The whole photo is always visible. Nothing is cropped; the rest of the frame is white, and the border is about 28px at its narrowest. The ratio decides how large the photo appears:
+
+| Ratio | Output | 3:2 landscape photo | 2:3 portrait photo |
+|---|---|---|---|
+| **1:1** (default) | 1080 × 1080 | 1024 × 683 | 683 × 1024 |
+| **4:5** | 1080 × 1350 | 1024 × 683 | 863 × 1294 |
+| **3:4** | 1080 × 1440 | 1024 × 683 | 923 × 1384 |
+
+Portrait photos get bigger in 4:5 and 3:4. Landscape photos stay the same size and only gain white above and below, so 1:1 usually suits them.
+
+### How much sharpening?
+
+Shrinking a photo softens it slightly, and sharpening makes up for that. Only the photo is sharpened, never the border. These are starting points:
+
+| Photo | Try |
 |---|---|
-| **1:1** (default) | 1080 × 1080 |
-| **4:5** | 1080 × 1350 |
-| **3:4** | 1080 × 1440 |
+| Most photos | 35% |
+| Portraits, soft or foggy scenes | 20–25% |
+| Landscapes, buildings, fine texture | 45–50% |
+| Noisy shots, or photos you already sharpened | 0–20% |
 
-Each photo goes through these steps, in this order:
+Above about 50%, edges can start to show bright outlines. 0% turns sharpening off.
 
-1. Center it, upright, on a pure white canvas.
-2. Resize to 1080px wide with a Lanczos filter.
-3. Sharpen the photo only, not the border. **Output sharpening** sets the strength: 35% by default, and 0% turns it off. Above about 50%, edges can start to show halos.
-4. Convert to sRGB and embed the profile.
-5. Save as JPEG at 90% quality.
+The previews do not show sharpening. To compare settings, export the same photo a few times and look at the files on your phone. Repeat exports get a number added to the name, so nothing is overwritten.
 
-The border is at least 28px in the output. EXIF and GPS data are removed. Photos smaller than the frame are enlarged to fit, which makes them softer.
+### What happens to each photo
 
-To change the sharpening radius or JPEG quality, edit the defaults in `InstagramOptions` in [`Sources/PhotoFrame/InstagramExporter.swift`](Sources/PhotoFrame/InstagramExporter.swift).
+1. **Frame:** the photo is turned upright and centered on pure white.
+2. **Resize:** the framed image is scaled to 1080px wide with a Lanczos filter, which keeps fine detail.
+3. **Sharpen:** a light unsharp mask with a 0.6px radius is applied to the photo only.
+4. **Convert:** colors become sRGB, with the profile embedded, so they look consistent across phones and browsers.
+5. **Save:** the result is written as a JPEG at 90% quality, without EXIF or GPS data.
+
+Sharpening comes after resizing because resizing would blur it away.
+
+**Small photos:** a photo smaller than its space in the frame is enlarged to fit, which makes it softer.
+
+To change the sharpening radius or JPEG quality, edit the defaults in `InstagramOptions` in [`Sources/PhotoFrame/InstagramExporter.swift`](Sources/PhotoFrame/InstagramExporter.swift), then build and install again.
 
 ## Change the border size
 
