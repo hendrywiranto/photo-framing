@@ -51,6 +51,8 @@ enum Framer {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixels,
         ]
+        // ImageIO ignores the rotation of PNGs that also have GPS data unless the properties are read first.
+        _ = CGImageSourceCopyPropertiesAtIndex(src, 0, nil)
         return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
     }
 
@@ -155,7 +157,7 @@ enum Framer {
                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
     }
 
-    private static func uniqueURL(in dir: URL, base: String, ext: String) -> URL {
+    static func uniqueURL(in dir: URL, base: String, ext: String) -> URL {
         var url = dir.appendingPathComponent(base).appendingPathExtension(ext)
         var n = 2
         while FileManager.default.fileExists(atPath: url.path) {

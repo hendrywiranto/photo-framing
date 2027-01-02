@@ -9,7 +9,7 @@ struct PhotoFrameApp: App {
     var body: some Scene {
         WindowGroup("Photo Frame") {
             ContentView()
-                .frame(minWidth: 640, minHeight: 460)
+                .frame(minWidth: 680, minHeight: 500)
         }
     }
 }
@@ -39,12 +39,32 @@ struct Photo: Identifiable {
 final class Store: ObservableObject {
     @Published var photos: [Photo] = []
     @Published var format: OutputFormat = .original
+    /// Instagram mode and its settings. Remembered between launches.
+    @Published var instagramMode = UserDefaults.standard.bool(forKey: "instagramMode") {
+        didSet { UserDefaults.standard.set(instagramMode, forKey: "instagramMode") }
+    }
+    @Published var instagram = Store.savedInstagramOptions() {
+        didSet {
+            UserDefaults.standard.set(instagram.ratio.rawValue, forKey: "instagramRatio")
+            UserDefaults.standard.set(instagram.sharpness, forKey: "instagramSharpness")
+        }
+    }
     @Published var isExporting = false
     @Published var progress = 0.0
     @Published var lastOutputDir: URL?
     /// Where framed photos are saved. Remembered between launches; nil until chosen once.
     @Published var outputDir: URL? = Store.savedOutputDir() {
         didSet { UserDefaults.standard.set(outputDir?.path, forKey: "outputDir") }
+    }
+
+    private static func savedInstagramOptions() -> InstagramOptions {
+        var options = InstagramOptions()
+        let defaults = UserDefaults.standard
+        if let ratio = defaults.string(forKey: "instagramRatio").flatMap(InstagramRatio.init) { options.ratio = ratio }
+        if let value = defaults.object(forKey: "instagramSharpness") as? Double {
+            options.sharpness = min(max(value, 0), 1)
+        }
+        return options
     }
 
     private static func savedOutputDir() -> URL? {
@@ -86,11 +106,20 @@ final class Store: ObservableObject {
         progress = 0
         let jobs = photos.map { ($0.id, $0.url) }
         let fmt = format
+        let igOptions = instagramMode ? instagram : nil
         for (i, (id, url)) in jobs.enumerated() {
             update(id) { $0.status = .working }
             // Low priority: the system and other apps stay responsive while a batch runs.
             let result = await Task.detached(priority: .utility) {
-                Result { try autoreleasepool { try Framer.frame(url, into: dir, format: fmt) } }
+                Result {
+                    try autoreleasepool {
+                        if let igOptions {
+                            try InstagramExporter.export(url, into: dir, options: igOptions)
+                        } else {
+                            try Framer.frame(url, into: dir, format: fmt)
+                        }
+                    }
+                }
             }.value
             switch result {
             case .success: update(id) { $0.status = .done }
@@ -133,6 +162,8 @@ struct ContentView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
+            instagramBar
+            Divider()
             ZStack {
                 Color(nsColor: .underPageBackgroundColor)
                 if store.photos.isEmpty {
@@ -141,7 +172,7 @@ struct ContentView: View {
                     ScrollView {
                         LazyVGrid(columns: columns, spacing: 16) {
                             ForEach(store.photos) { photo in
-                                PhotoCell(photo: photo)
+                                PhotoCell(photo: photo, instagramRatio: store.instagramMode ? store.instagram.ratio : nil)
                                     .contextMenu {
                                         Button("Show in Finder") {
                                             NSWorkspace.shared.activateFileViewerSelecting([photo.url])
@@ -181,14 +212,49 @@ struct ContentView: View {
             Button("Clear") { store.clear() }
                 .disabled(store.photos.isEmpty)
             Spacer()
-            Text("Square · \(Framer.borderPixels)px border").foregroundStyle(.secondary)
-            Picker("Format", selection: $store.format) {
-                ForEach(OutputFormat.allCases) { Text($0.rawValue).tag($0) }
+            if store.instagramMode {
+                Text(verbatim: "\(InstagramExporter.outputWidth) × \(store.instagram.ratio.outputHeight) px · JPEG")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Square · \(Framer.borderPixels)px border").foregroundStyle(.secondary)
+                Picker("Format", selection: $store.format) {
+                    ForEach(OutputFormat.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .fixedSize()
             }
-            .fixedSize()
         }
         .disabled(store.isExporting)
         .padding(12)
+    }
+
+    private var instagramBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Optimize for Instagram (1080px, sRGB, Lanczos + light sharpen)", isOn: $store.instagramMode)
+            if store.instagramMode {
+                HStack(spacing: 20) {
+                    Picker("Aspect ratio", selection: $store.instagram.ratio) {
+                        ForEach(InstagramRatio.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    HStack(spacing: 8) {
+                        Text("Output sharpening")
+                        Slider(value: $store.instagram.sharpness, in: 0...1)
+                            .frame(width: 140)
+                            .accessibilityLabel("Output sharpening")
+                        Text("\(Int((store.instagram.sharpness * 100).rounded()))%")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 40, alignment: .trailing)
+                    }
+                    .help("Applied to the photo after resizing. 20–50% is subtle; higher can leave halos.")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .disabled(store.isExporting)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     private var emptyState: some View {
@@ -273,26 +339,40 @@ struct ContentView: View {
 
 struct PhotoCell: View {
     let photo: Photo
+    /// Set when exporting for Instagram; nil means the original-resolution square frame.
+    let instagramRatio: InstagramRatio?
     private let size: CGFloat = 160
+
+    private var height: CGFloat {
+        guard let instagramRatio else { return size }
+        return size * CGFloat(instagramRatio.outputHeight) / CGFloat(InstagramExporter.outputWidth)
+    }
+
+    /// Same proportions as the real output.
+    private var border: CGFloat {
+        if instagramRatio != nil {
+            return size * CGFloat(InstagramExporter.borderPixels) / CGFloat(InstagramExporter.outputWidth)
+        }
+        let long = CGFloat(photo.longEdge ?? 4000)
+        let pixels = CGFloat(Framer.borderPixels)
+        return size * pixels / (long + 2 * pixels)
+    }
 
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
                 Rectangle().fill(.white)
                 if let thumb = photo.thumbnail {
-                    // Same proportions as the real output.
-                    let long = CGFloat(photo.longEdge ?? 4000)
-                    let border = CGFloat(Framer.borderPixels)
                     Image(decorative: thumb, scale: 1)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
-                        .padding(size * border / (long + 2 * border))
+                        .padding(border)
                 } else {
                     ProgressView().controlSize(.small)
                 }
             }
-            .frame(width: size, height: size)
+            .frame(width: size, height: height)
             .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
             .overlay(alignment: .topTrailing) { badge.padding(6) }
 
